@@ -1093,6 +1093,8 @@
 
   let viewingDateKey = dateKeyLocal();
   let viewingCalendarKey = dateKeyCalendar(new Date());
+  // 「今日」として最後に見た集計日。開いたまま日付の区切りをまたいだかの判定に使う
+  let todayKeySeen = dateKeyLocal();
   let calYearMonth = (() => { const d=new Date(); return {y:d.getFullYear(), m:d.getMonth()}; })();
 
   const todayStr = $("todayStr");
@@ -1347,7 +1349,27 @@
     customAdd.disabled = !enabled;
   }
 
+  // 開いたまま日付の区切り時刻をまたぐと、画面が前日のまま残り、追加ボタンを押しても
+  // 「今日ではない」と判定されて何も起きなかった。画面に戻ったときと押したときに確かめ、
+  // 今日を表示していたなら新しい今日に切り替える（カレンダーで過去の日を選んでいるときはそのまま）。
+  function refreshToday(){
+    const k = dateKeyLocal();
+    if(k === todayKeySeen) return false;
+    if(viewingDateKey === todayKeySeen){
+      viewingDateKey = k;
+      viewingCalendarKey = dateKeyCalendar(new Date());
+    }
+    todayKeySeen = k;
+    try{ renderMain(); }catch(e){}
+    return true;
+  }
+  document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible") refreshToday(); });
+  window.addEventListener("focus", () => refreshToday());
+  window.addEventListener("pageshow", () => refreshToday());
+  setInterval(() => { if(document.visibilityState === "visible") refreshToday(); }, 60000);
+
   function addDrink(ml){
+    refreshToday();
     if(viewingDateKey !== dateKeyLocal()) return;
     ml = Math.floor(Number(ml));
     if(!Number.isFinite(ml) || ml<=0) return;
@@ -1362,6 +1384,7 @@
   }
 
   function undoLast(){
+    refreshToday();
     if(viewingDateKey !== dateKeyLocal()) return;
     const k = dateKeyLocal();
     const rec = getRecord(k, true);
@@ -1374,6 +1397,7 @@
   }
 
   function resetToday(){
+    refreshToday();
     if(viewingDateKey !== dateKeyLocal()) return;
     const k = dateKeyLocal();
     const rec = state.daily[k];
@@ -1681,6 +1705,25 @@
           if(en && en.id && !incoming.has(en.id)) next.deletedEntries[en.id] = { d: k, at };
         }
       }
+      // 何が何に置き換わるかを見せてから確認する
+      const summarize = (daily) => {
+        let n = 0; const days = [];
+        for(const [k, rec] of Object.entries(daily || {})){
+          const c = ((rec && rec.entries) || []).length;
+          if(c > 0){ n += c; days.push(k); }
+        }
+        days.sort();
+        const range = days.length ? `${fmtYMD(days[0])}〜${fmtYMD(days[days.length-1])}` : "記録なし";
+        return `${days.length}日分・${n}杯（${range}）`;
+      };
+      const synced = (typeof sbIsLoggedIn === "function") && sbIsLoggedIn();
+      const msg =
+        "バックアップで、この端末の記録を置き換えます。\n\n" +
+        `いま：${summarize(state.daily)}\n` +
+        `読み込み後：${summarize(next.daily)}\n\n` +
+        (synced ? "⚠️ 同期中なので、バックアップに無い記録は同期している全端末からも消えます。\n\n" : "") +
+        "よろしいですか？";
+      if(!confirm(msg)){ e.target.value = ""; return; }
       localStorage.setItem(KEY, JSON.stringify(next));
       alert("再読み込みします");
       location.reload();
