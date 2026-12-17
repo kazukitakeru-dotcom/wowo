@@ -29,7 +29,7 @@
     header h1{ margin:0; font-size:16px; letter-spacing:.5px; white-space:nowrap; }
 
     header .right{ display:flex; gap:4px; align-items:center; justify-content:flex-end; }
-    header .right button{ padding:6px 8px; font-size:11px; border-radius:8px; white-space:nowrap; }
+    header .right button{ padding:8px 12px; min-height:40px; font-size:13px; border-radius:10px; white-space:nowrap; }
 
     .pill{ display:inline-flex; align-items:center; gap:8px; padding:4px 8px; border-radius:999px; border:1px solid var(--line); background:var(--chip); color:var(--text); font-size:11px; }
 
@@ -116,6 +116,13 @@
     .calCell.selected{ outline:2px solid color-mix(in oklab, var(--accent) 70%, white 0%); outline-offset:-2px; }
     .calDay{ font-size:12px; color:#d9e6ff; display:flex; justify-content:space-between; gap:6px; }
     .calMeta{ margin-top:6px; font-size:11px; color:var(--muted); line-height:1.25; }
+    /* 「300 ml」が2行に割れないように：マスの中は数字だけ（単位は見出しに）、1行で */
+    .calMeta .calMl{ white-space:nowrap; letter-spacing:-.02em; overflow:hidden; }
+    .calCell{ min-width:0; padding-left:3px; padding-right:3px; }
+    /* 今日のログの1杯ずつの削除ボタン */
+    .logDel{ padding:0; width:36px; height:36px; border-radius:10px; font-size:16px; line-height:1; color:var(--muted); background:transparent; }
+    td.logDelCell{ width:40px; padding-top:2px; padding-bottom:2px; text-align:right; }
+
     .badgeOk{ color:var(--good); }
     .badgeWarn{ color:var(--warn); }
     .badgeBad{ color:var(--bad); }
@@ -186,7 +193,7 @@
       <h2>今日のログ</h2>
       <table>
         <thead>
-          <tr><th>時刻</th><th class="rightText">量</th><th class="rightText">合計</th></tr>
+          <tr><th>時刻</th><th class="rightText">量</th><th class="rightText">合計</th><th aria-label="削除"></th></tr>
         </thead>
         <tbody id="logBody"></tbody>
       </table>
@@ -397,6 +404,7 @@
           </div>
         </div>
         <div class="calGrid" id="calGrid"></div>
+        <div class="hint">マスの数字は摂取量（ml）です。</div>
         <div class="card" style="box-shadow:none; margin-top:12px">
           <h2>
             <span>選択日：<span class="mono" id="selDate">----</span></span>
@@ -1275,17 +1283,20 @@
     renderQuickButtons();
   }
 
-  function renderLog(rec, tbody){
+  // deletable: 今日のログだけ、1杯ずつ消せる × を出す
+  function renderLog(rec, tbody, deletable = false){
     tbody.innerHTML = "";
     let running = 0;
     for(const e of rec.entries){
       running += e.ml;
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td class="mono">${formatTime(e.t)}</td><td class="rightText mono">+${e.ml.toLocaleString()} ml</td><td class="rightText mono">${running.toLocaleString()} ml</td>`;
+      tr.innerHTML = `<td class="mono">${formatTime(e.t)}</td><td class="rightText mono">+${e.ml.toLocaleString()} ml</td><td class="rightText mono">${running.toLocaleString()} ml</td>` +
+        (deletable ? `<td class="logDelCell"><button class="logDel" type="button" aria-label="この1杯を削除">×</button></td>` : "");
+      if(deletable) tr.querySelector(".logDel").onclick = () => deleteEntry(e.id);
       tbody.appendChild(tr);
     }
     if(rec.entries.length === 0){
-      tbody.innerHTML = `<tr><td colspan="3" class="muted">まだ記録がありません。</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${deletable ? 4 : 3}" class="muted">まだ記録がありません。</td></tr>`;
     }
   }
 
@@ -1326,7 +1337,7 @@
     pctEl.textContent = `${pct}%`;
     barFill.style.width = `${pct}%`;
     statusMsg.textContent = statusText(taken, target);
-    renderLog(rec, logBody);
+    renderLog(rec, logBody, isToday);
 
     // ★内訳表示は「確定している state.profile」の計算
     const c = computeTarget(state.profile);
@@ -1396,6 +1407,23 @@
     renderMain();
   }
 
+  // 今日のログから1杯だけ消す（ほかの端末にも消したことが伝わるよう記録を残す）
+  function deleteEntry(id){
+    refreshToday();
+    if(viewingDateKey !== dateKeyLocal()) return;
+    const k = dateKeyLocal();
+    const rec = getRecord(k, true);
+    const i = rec.entries.findIndex(e => e && e.id === id);
+    if(i < 0){ renderMain(); return; }
+    const e = rec.entries[i];
+    if(!confirm(`${formatTime(e.t)} の +${e.ml.toLocaleString()} ml を削除しますか？`)) return;
+    rec.entries.splice(i, 1);
+    if(e.id) state.deletedEntries[e.id] = { d: k, at: Date.now() };
+    saveState();
+    viewingCalendarKey = dateKeyCalendar(new Date());
+    renderMain();
+  }
+
   function resetToday(){
     refreshToday();
     if(viewingDateKey !== dateKeyLocal()) return;
@@ -1444,7 +1472,7 @@
 
         const cell = document.createElement("div");
         cell.className = "calCell" + (inMonth ? "" : " dim") + (calKey === viewingCalendarKey ? " selected" : "");
-        cell.innerHTML = `<div class="calDay"><span class="mono">${d.getDate()}</span></div><div class="calMeta">${rec ? `<div class="mono">${taken.toLocaleString()} ml</div><div class="${badgeClass(pct)} mono">${pct}%</div>` : `—`}</div>`;
+        cell.innerHTML = `<div class="calDay"><span class="mono">${d.getDate()}</span></div><div class="calMeta">${rec ? `<div class="mono calMl">${taken.toLocaleString()}</div><div class="${badgeClass(pct)} mono">${pct}%</div>` : `—`}</div>`;
 
         cell.onclick = () => {
           viewingCalendarKey = calKey;
